@@ -37,11 +37,21 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         var instance: TouchHubService? = null
     }
 
+    private fun unbindFailedShizukuService() {
+        try {
+            Shizuku.unbindUserService(userServiceArgs(), shizukuConnection, true)
+        } catch (e: Exception) {
+            Log.w("TouchHub", "No se pudo limpiar el servicio Shizuku fallido", e)
+        }
+    }
+
     private lateinit var wm: WindowManager
     private lateinit var engine: GestureEngine
     private val ui = Handler(Looper.getMainLooper())
     private var remoteInput: IRemoteInputService? = null
     private var userServiceBound = false
+    private var userServiceBinding = false
+    private var inputStatus = "Accesibilidad activa"
     private val shizukuPointers = mutableSetOf<Int>()
 
     private var cfg: HubConfig? = null
@@ -65,6 +75,10 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     private var latchVx = 0f
     private var latchVy = 0f
     private var touchesDown = 0
+    private var activeStick: Control? = null
+    private var activeStickVx = 0f
+    private var activeStickVy = 0f
+    private val pendingShizukuSticks = mutableSetOf<Int>()
 
     private val allViews = mutableListOf<View>()
     private val controlViews = LinkedHashMap<Int, BaseControlView>()
@@ -98,17 +112,25 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
 
     private val shizukuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            ui.removeCallbacks(shizukuBindTimeout)
+            userServiceBinding = false
             if (binder == null || !binder.pingBinder()) {
                 remoteInput = null
                 userServiceBound = false
+                setInputStatus("Accesibilidad activa (binder Shizuku no válido)")
+                unbindFailedShizukuService()
                 Toast.makeText(this@TouchHubService, "Shizuku no entregó un servicio válido", Toast.LENGTH_LONG).show()
                 return
             }
             val input = IRemoteInputService.Stub.asInterface(binder)
             userServiceBound = true
+            userServiceBinding = false
             try {
                 if (!input.isReady()) {
                     remoteInput = null
+                    userServiceBound = false
+                    setInputStatus("Accesibilidad activa (Shizuku no pudo inicializar entrada táctil)")
+                    unbindFailedShizukuService()
                     Toast.makeText(
                         this@TouchHubService,
                         "Shizuku conectado, pero Android no permite inyectar toques",
@@ -117,45 +139,111 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
                     return
                 }
                 remoteInput = input
+                setInputStatus("Shizuku activo")
+                Toast.makeText(this@TouchHubService, "Shizuku conectado: entrada activa", Toast.LENGTH_SHORT).show()
+                switchActiveStickToShizuku(input)
             } catch (e: android.os.RemoteException) {
                 Log.e("TouchHub", "No se pudo inicializar la entrada Shizuku", e)
                 remoteInput = null
+                userServiceBound = false
+                setInputStatus("Accesibilidad activa (falló Shizuku)")
+                unbindFailedShizukuService()
                 Toast.makeText(this@TouchHubService, "Falló la entrada Shizuku: ${e.message}", Toast.LENGTH_LONG).show()
                 return
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            ui.removeCallbacks(shizukuBindTimeout)
             remoteInput = null
             userServiceBound = false
+            userServiceBinding = false
             shizukuPointers.clear()
+            pendingShizukuSticks.clear()
+            setInputStatus("Accesibilidad activa (Shizuku desconectado)")
         }
     }
 
     private val shizukuBinderReceived = Shizuku.OnBinderReceivedListener { setupShizukuInput() }
     private val shizukuBinderDead = Shizuku.OnBinderDeadListener {
+        ui.removeCallbacks(shizukuBindTimeout)
         remoteInput = null
         userServiceBound = false
+        userServiceBinding = false
         shizukuPointers.clear()
+        pendingShizukuSticks.clear()
+        setInputStatus("Accesibilidad activa (Shizuku detenido)")
     }
+    private val shizukuBindTimeout = Runnable {
+        if (userServiceBinding) {
+            userServiceBinding = false
+            setInputStatus("Shizuku no respondió (pulsa Conectar para reintentar)")
+            Toast.makeText(this, "Shizuku no respondió; puedes reintentar desde la app", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun userServiceArgs() = Shizuku.UserServiceArgs(
+        ComponentName(packageName, RemoteInputService::class.java.name)
+    ).daemon(false).processNameSuffix("touchhub-input").debuggable(BuildConfig.DEBUG)
+        .version(BuildConfig.VERSION_CODE)
 
     private fun setupShizukuInput() {
         try {
-            if (Shizuku.getBinder() == null) return
-            if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-            if (userServiceBound) return
-            val args = Shizuku.UserServiceArgs(
-                ComponentName(packageName, RemoteInputService::class.java.name)
-            ).daemon(false).processNameSuffix("touchhub-input").debuggable(BuildConfig.DEBUG)
-            Shizuku.bindUserService(args, shizukuConnection)
+            if (Shizuku.getBinder() == null) {
+                if (remoteInput == null) setInputStatus("Accesibilidad activa (inicia Shizuku)")
+                return
+            }
+            if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (remoteInput == null) setInputStatus("Accesibilidad activa (falta autorizar Shizuku)")
+                return
+            }
+            if (userServiceBound || userServiceBinding) return
+            userServiceBinding = true
+            setInputStatus("Conectando con Shizuku…")
+            Shizuku.bindUserService(userServiceArgs(), shizukuConnection)
+            ui.removeCallbacks(shizukuBindTimeout)
+            ui.postDelayed(shizukuBindTimeout, 12_000)
         } catch (e: Exception) {
             Log.e("TouchHub", "No se pudo enlazar el servicio de entrada Shizuku", e)
             remoteInput = null
+            userServiceBinding = false
+            ui.removeCallbacks(shizukuBindTimeout)
+            setInputStatus("Accesibilidad activa (error al enlazar Shizuku)")
         }
     }
 
     fun refreshShizukuInput() {
         setupShizukuInput()
+    }
+
+    fun inputBackendStatus(): String = inputStatus
+
+    private fun setInputStatus(status: String) {
+        inputStatus = status
+    }
+
+    private fun switchActiveStickToShizuku(input: IRemoteInputService) {
+        val control = activeStick ?: return
+        engine.release(control.id)
+        pendingShizukuSticks.add(control.id)
+        ui.postDelayed({
+            if (remoteInput !== input || activeStick?.id != control.id) {
+                pendingShizukuSticks.remove(control.id)
+                return@postDelayed
+            }
+            val x = control.tx + activeStickVx * control.reach
+            val y = control.ty + activeStickVy * control.reach
+            try {
+                input.press(control.id, control.tx, control.ty)
+                input.move(control.id, x, y)
+                shizukuPointers.add(control.id)
+            } catch (e: android.os.RemoteException) {
+                pendingShizukuSticks.remove(control.id)
+                disableShizukuInput(e)
+                return@postDelayed
+            }
+            pendingShizukuSticks.remove(control.id)
+        }, 80)
     }
 
     fun isShizukuInputReady(): Boolean =
@@ -224,9 +312,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         if (userServiceBound) {
             try {
                 Shizuku.unbindUserService(
-                    Shizuku.UserServiceArgs(
-                        ComponentName(packageName, RemoteInputService::class.java.name)
-                    ).daemon(false).processNameSuffix("touchhub-input").debuggable(BuildConfig.DEBUG),
+                    userServiceArgs(),
                     shizukuConnection,
                     true
                 )
@@ -240,6 +326,8 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     private fun stopInput() {
         clearLatch()
         touchesDown = 0
+        activeStick = null
+        pendingShizukuSticks.clear()
         engine.releaseAll()
         try {
             remoteInput?.releaseAll()
@@ -601,7 +689,11 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         }
         remoteInput = null
         userServiceBound = false
+        userServiceBinding = false
         shizukuPointers.clear()
+        pendingShizukuSticks.clear()
+        unbindFailedShizukuService()
+        setInputStatus("Accesibilidad activa (falló Shizuku)")
         Toast.makeText(this, "Falló Shizuku; usando accesibilidad", Toast.LENGTH_SHORT).show()
     }
 
@@ -655,6 +747,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         try {
             val input = remoteInput
             if (input != null) {
+                if (pendingShizukuSticks.contains(c.id)) return
                 if (shizukuPointers.add(c.id)) input.press(c.id, c.tx, c.ty)
                 input.move(c.id, x, y)
                 return
@@ -710,10 +803,16 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     }
 
     override fun onStickStart(c: Control) {
+        activeStick = c
+        activeStickVx = 0f
+        activeStickVy = 0f
         touchStart()
     }
 
     override fun onStick(c: Control, vx: Float, vy: Float) {
+        activeStick = c
+        activeStickVx = vx
+        activeStickVy = vy
         val x = c.tx + vx * c.reach
         val y = c.ty + vy * c.reach
         showLiveCursor(x, y)
@@ -721,6 +820,10 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     }
 
     override fun onStickEnd(c: Control, vx: Float, vy: Float) {
+        activeStickVx = vx
+        activeStickVy = vy
+        activeStick = null
+        pendingShizukuSticks.remove(c.id)
         if (c.sticky) {
             if (hypot(vx, vy) < 0.08f) {
                 latched = null

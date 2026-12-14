@@ -20,9 +20,10 @@ Alternativa: abrir la carpeta en Android Studio y usar Build > Build APK.
 ## Instalar y activar
 
 1. Instalá el APK (permití "instalar apps desconocidas" para tu navegador o gestor de archivos).
-2. Abrí **Hub de Toques**, tocá "Activar el servicio" > Hub de Toques > activar y luego "Autorizar Shizuku".
-3. Instalá e iniciá Shizuku por separado si todavía no está activo.
-3. Android 13+: si el interruptor está gris, andá a Ajustes > Apps > Hub de Toques > menú ⋮ > **Permitir ajustes restringidos**, y volvé a intentar.
+2. Instalá y abre Shizuku por separado. Inicia su servicio si aún no está activo.
+3. En **Hub de Toques**, activa el servicio de accesibilidad y pulsa "Autorizar / conectar Shizuku".
+4. Android 13+: si el interruptor está gris, andá a Ajustes > Apps > Hub de Toques > menú ⋮ > **Permitir ajustes restringidos**, y volvé a intentar.
+5. Espera el estado **Shizuku activo** en Hub de Toques. Si no conecta, pulsa "Autorizar / conectar Shizuku" otra vez; hasta entonces se usa accesibilidad.
 
 ## Uso
 

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -17,10 +19,23 @@ import rikka.shizuku.Shizuku
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private val ui = Handler(Looper.getMainLooper())
+    private var resumed = false
+    private val statusRefresh = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            updateStatus()
+            ui.postDelayed(this, 500)
+        }
+    }
     private val permissionListener =
-        Shizuku.OnRequestPermissionResultListener { _, _ ->
-            TouchHubService.instance?.refreshShizukuInput()
-            recreateStatus()
+        Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+            if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                TouchHubService.instance?.refreshShizukuInput()
+            } else {
+                Toast.makeText(this, "Permiso de Shizuku denegado", Toast.LENGTH_LONG).show()
+            }
+            updateStatus()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,16 +74,17 @@ class MainActivity : Activity() {
         button("1. Activar el servicio (Ajustes de accesibilidad)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        button("2. Autorizar Shizuku") {
+        button("2. Autorizar / conectar Shizuku") {
             if (Shizuku.getBinder() == null) {
                 Toast.makeText(this, "Instalá y iniciá Shizuku primero", Toast.LENGTH_LONG).show()
             } else if (Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "Shizuku ya está autorizado", Toast.LENGTH_SHORT).show()
+                TouchHubService.instance?.refreshShizukuInput()
+                Toast.makeText(this, "Conectando el backend de Shizuku…", Toast.LENGTH_SHORT).show()
             } else {
                 Shizuku.requestPermission(1001)
             }
         }
-        button("2. Editar controles (te lleva de vuelta al juego)") {
+        button("Editar controles (te lleva de vuelta al juego)") {
             val s = TouchHubService.instance
             if (s == null) {
                 Toast.makeText(this, "Primero activá el servicio", Toast.LENGTH_SHORT).show()
@@ -97,6 +113,7 @@ Cómo se usa
 • En edición: arrastrá cada control donde quieras y arrastrá su cruz a la zona del juego que debe tocarse.
 • El panel de edición es compacto, se mueve arrastrando su título (✥) y se minimiza con «–». Tiene tamaño, color, forma, modo y transparencia.
 • Panel táctil: arrastrá el dedo dentro del círculo para mover el toque del juego libremente; la cruz celeste marca el destino.
+• Después de autorizar Shizuku, espera a que el estado diga «Shizuku activo». Si indica que no respondió, vuelve a pulsar «Autorizar / conectar Shizuku».
 • Pon las cruces lejos de los controles: si una cruz queda debajo de un botón, el toque lo recibe el botón y no el juego.
 • La disposición se guarda por separado en vertical y en horizontal.
 
@@ -111,22 +128,40 @@ Aviso: algunos juegos online ignoran los toques simulados o prohíben herramient
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         TouchHubService.instance?.refreshShizukuInput()
+        updateStatus()
+        ui.removeCallbacks(statusRefresh)
+        ui.post(statusRefresh)
+    }
+
+    override fun onPause() {
+        resumed = false
+        ui.removeCallbacks(statusRefresh)
+        super.onPause()
+    }
+
+    private fun updateStatus() {
         val on = TouchHubService.instance != null
-        val shizuku = TouchHubService.instance?.isShizukuInputReady() == true
+        val backend = TouchHubService.instance?.inputBackendStatus() ?: "Accesibilidad activa"
         status.text = if (on) {
-            "Servicio: ACTIVO\nEntrada: " + if (shizuku) "Shizuku" else "Accesibilidad"
+            "Servicio: ACTIVO\nEntrada: $backend"
         } else {
             "Servicio: apagado"
         }
-        status.setTextColor(if (on) Color.parseColor("#2E7D32") else Color.parseColor("#C62828"))
-    }
-
-    private fun recreateStatus() {
-        if (::status.isInitialized) onResume()
+        status.setTextColor(
+            when {
+                !on -> Color.parseColor("#C62828")
+                backend == "Shizuku activo" -> Color.parseColor("#2E7D32")
+                backend.startsWith("Conectando") -> Color.parseColor("#EF6C00")
+                backend.startsWith("Accesibilidad activa (") -> Color.parseColor("#EF6C00")
+                else -> Color.parseColor("#546E7A")
+            }
+        )
     }
 
     override fun onDestroy() {
+        ui.removeCallbacks(statusRefresh)
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         super.onDestroy()
     }
