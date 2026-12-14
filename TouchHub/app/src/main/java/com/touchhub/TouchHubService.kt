@@ -240,8 +240,8 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         engine.releaseAll()
         try {
             remoteInput?.releaseAll()
-        } catch (_: android.os.RemoteException) {
-            disableShizukuInput()
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         shizukuPointers.clear()
     }

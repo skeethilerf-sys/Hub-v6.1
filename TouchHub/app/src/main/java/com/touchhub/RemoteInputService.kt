@@ -7,7 +7,6 @@ import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
-import androidx.annotation.Keep
 import java.lang.reflect.InvocationTargetException
 import java.util.LinkedHashMap
 
@@ -24,7 +23,6 @@ class RemoteInputService : IRemoteInputService.Stub {
         initialize(null)
     }
 
-    @Keep
     constructor(context: Context) : super() {
         initialize(context)
     }
