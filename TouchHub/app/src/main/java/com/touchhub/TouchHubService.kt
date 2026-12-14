@@ -243,7 +243,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
                 return@postDelayed
             }
             pendingShizukuSticks.remove(control.id)
-        }, 80)
+        }, 120)
     }
 
     fun isShizukuInputReady(): Boolean =
