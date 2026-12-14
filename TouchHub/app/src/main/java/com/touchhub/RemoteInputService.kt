@@ -12,6 +12,10 @@ import java.lang.reflect.InvocationTargetException
 import java.util.LinkedHashMap
 
 class RemoteInputService : IRemoteInputService.Stub {
+    companion object {
+        private const val INJECTED_DEVICE_ID = 0
+    }
+
     private data class Pointer(val id: Int, var x: Float, var y: Float)
 
     private val pointers = LinkedHashMap<Int, Pointer>()
@@ -160,9 +164,6 @@ class RemoteInputService : IRemoteInputService.Stub {
         }
 
         val now = SystemClock.uptimeMillis()
-        val deviceId = InputDevice.getDeviceIds()
-            .firstOrNull { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) == true }
-            ?: 0
         val event = MotionEvent.obtain(
             downTime,
             now,
@@ -174,7 +175,7 @@ class RemoteInputService : IRemoteInputService.Stub {
             0,
             1f,
             1f,
-            deviceId,
+            INJECTED_DEVICE_ID,
             0,
             InputDevice.SOURCE_TOUCHSCREEN,
             0
