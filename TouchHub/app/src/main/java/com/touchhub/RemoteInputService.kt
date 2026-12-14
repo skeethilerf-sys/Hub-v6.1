@@ -12,16 +12,13 @@ import java.lang.reflect.InvocationTargetException
 import java.util.LinkedHashMap
 
 class RemoteInputService : IRemoteInputService.Stub {
-    companion object {
-        private const val INJECTED_DEVICE_ID = 0
-    }
-
     private data class Pointer(val id: Int, var x: Float, var y: Float)
 
     private val pointers = LinkedHashMap<Int, Pointer>()
     private var downTime = 0L
     private var inputManager: Any? = null
     private var injectMethod: java.lang.reflect.Method? = null
+    private var touchscreenDeviceId = 0
     private var initializationError: Throwable? = null
 
     constructor() : super() {
@@ -33,6 +30,11 @@ class RemoteInputService : IRemoteInputService.Stub {
     }
 
     private fun initialize(context: Context?) {
+        touchscreenDeviceId = InputDevice.getDeviceIds()
+            .firstOrNull { id ->
+                InputDevice.getDevice(id)?.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) == true
+            }
+            ?: 0
         try {
             val globalClass = Class.forName("android.hardware.input.InputManagerGlobal")
             inputManager = globalClass.getMethod("getInstance").invoke(null)
@@ -175,7 +177,7 @@ class RemoteInputService : IRemoteInputService.Stub {
             0,
             1f,
             1f,
-            INJECTED_DEVICE_ID,
+            touchscreenDeviceId,
             0,
             InputDevice.SOURCE_TOUCHSCREEN,
             0
