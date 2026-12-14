@@ -96,7 +96,7 @@ Cómo se usa
 • Burbuja azul: tócala para abrir un menú (Ocultar/Mostrar y Editar sin salir del juego). Arrástrala para moverla.
 • En edición: arrastrá cada control donde quieras y arrastrá su cruz a la zona del juego que debe tocarse.
 • El panel de edición es compacto, se mueve arrastrando su título (✥) y se minimiza con «–». Tiene tamaño, color, forma, modo y transparencia.
-• Joystick: movimiento limitado a arriba, abajo, izquierda y derecha; con «Fijar dirección al soltar» el toque se mantiene al soltar el dedo (toca el centro para soltarlo).
+• Panel táctil: arrastrá el dedo dentro del círculo para mover el toque del juego libremente; la cruz celeste marca el destino.
 • Pon las cruces lejos de los controles: si una cruz queda debajo de un botón, el toque lo recibe el botón y no el juego.
 • La disposición se guarda por separado en vertical y en horizontal.
 

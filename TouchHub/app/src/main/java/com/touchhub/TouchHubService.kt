@@ -71,6 +71,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     private val markerViews = HashMap<Int, TargetMarkerView>()
     private var bubble: BubbleView? = null
     private var ring: RingView? = null
+    private var liveCursor: LiveCursorView? = null
     private var panel: EditPanel? = null
     private var panelView: View? = null
     private var menuView: View? = null
@@ -84,6 +85,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
             val x = c.tx + latchVx * c.reach
             val y = c.ty + latchVy * c.reach
             pressStick(c, x, y, false)
+            showLiveCursor(x, y)
         }
     }
 
@@ -91,6 +93,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         ui.removeCallbacks(resumeRunnable)
         latched?.let { (controlViews[it.id] as? JoystickView)?.latchedRing = false }
         latched = null
+        liveCursor?.visibility = View.GONE
     }
 
     private val shizukuConnection = object : ServiceConnection {
@@ -358,6 +361,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         markerViews.clear()
         bubble = null
         ring = null
+        liveCursor = null
         panel = null
         panelView = null
         menuView = null
@@ -469,6 +473,13 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
                 (ctl.cx - ctl.size / 2f).toInt(), (ctl.cy - ctl.size / 2f).toInt()
             )
             controlViews[ctl.id] = v
+        }
+        c.controls.firstOrNull { it.kind == Kind.JOYSTICK && it.enabled }?.let {
+            val cursor = LiveCursorView(this)
+            liveCursor = cursor
+            cursor.visibility = View.GONE
+            val size = (28f * density).toInt()
+            addOverlay(cursor, size, size, it.tx.toInt(), it.ty.toInt(), touchable = false)
         }
     }
 
@@ -594,6 +605,13 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         Toast.makeText(this, "Falló Shizuku; usando accesibilidad", Toast.LENGTH_SHORT).show()
     }
 
+    private fun showLiveCursor(x: Float, y: Float) {
+        liveCursor?.let {
+            it.visibility = View.VISIBLE
+            moveOverlay(it, x, y, 28f * density)
+        }
+    }
+
     private fun tapButton(c: Control) {
         try {
             val input = remoteInput
@@ -698,6 +716,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     override fun onStick(c: Control, vx: Float, vy: Float) {
         val x = c.tx + vx * c.reach
         val y = c.ty + vy * c.reach
+        showLiveCursor(x, y)
         pressStick(c, x, y, !c.sticky)
     }
 
@@ -706,13 +725,16 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
             if (hypot(vx, vy) < 0.08f) {
                 latched = null
                 releaseStick(c)
+                liveCursor?.visibility = View.GONE
             } else {
                 latched = c
                 latchVx = vx
                 latchVy = vy
+                showLiveCursor(c.tx + vx * c.reach, c.ty + vy * c.reach)
             }
         } else {
             releaseStick(c)
+            liveCursor?.visibility = View.GONE
         }
         touchEnd()
     }

@@ -211,19 +211,8 @@ class JoystickView(
                 sx = dx
                 sy = dy
                 active = true
-                val rawVx = dx / maxD
-                val rawVy = dy / maxD
-                val deadZone = 0.08f
-                if (hypot(rawVx, rawVy) < deadZone) {
-                    vx = 0f
-                    vy = 0f
-                } else if (kotlin.math.abs(rawVx) >= kotlin.math.abs(rawVy)) {
-                    vx = if (rawVx >= 0f) 1f else -1f
-                    vy = 0f
-                } else {
-                    vx = 0f
-                    vy = if (rawVy >= 0f) 1f else -1f
-                }
+                vx = dx / maxD
+                vy = dy / maxD
                 invalidate()
                 listener.onStick(control, vx, vy)
             }
@@ -256,12 +245,22 @@ class JoystickView(
             canvas.drawCircle(r, r, rr, strokePaint)
             strokePaint.strokeWidth = strokePaint.strokeWidth / 2f
         }
-        val stickR = r * 0.40f
         val base = control.color
         fillPaint.color = if (active) lighten(base, 0.3f) else base
-        strokePaint.color = if (isLight(base)) Color.DKGRAY else Color.WHITE
-        canvas.drawCircle(r + sx, r + sy, stickR, fillPaint)
-        canvas.drawCircle(r + sx, r + sy, stickR, strokePaint)
+        fillPaint.alpha = 110
+        canvas.drawCircle(r, r, rr - strokePaint.strokeWidth, fillPaint)
+        fillPaint.alpha = 255
+        val cursorX = r + sx
+        val cursorY = r + sy
+        val arm = maxOf(8f, r * 0.14f)
+        strokePaint.color = Color.BLACK
+        strokePaint.strokeWidth *= 2f
+        canvas.drawLine(cursorX - arm, cursorY, cursorX + arm, cursorY, strokePaint)
+        canvas.drawLine(cursorX, cursorY - arm, cursorX, cursorY + arm, strokePaint)
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth /= 2f
+        canvas.drawLine(cursorX - arm, cursorY, cursorX + arm, cursorY, strokePaint)
+        canvas.drawLine(cursorX, cursorY - arm, cursorX, cursorY + arm, strokePaint)
         drawSelection(canvas)
     }
 }

@@ -95,6 +95,24 @@ class TargetMarkerView(
     }
 }
 
+/** Crosshair showing the joystick's current destination on the game screen. */
+class LiveCursorView(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.CYAN
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * resources.displayMetrics.density
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val radius = min(width, height) * 0.42f
+        canvas.drawCircle(cx, cy, radius * 0.55f, paint)
+        canvas.drawLine(cx, 0f, cx, height.toFloat(), paint)
+        canvas.drawLine(0f, cy, width.toFloat(), cy, paint)
+    }
+}
+
 /** Anillo que muestra el alcance del joystick en modo edición (no recibe toques). */
 class RingView(ctx: Context) : View(ctx) {
     private val dens = resources.displayMetrics.density
