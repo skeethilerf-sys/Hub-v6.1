@@ -163,43 +163,28 @@ class RemoteInputService : IRemoteInputService.Stub {
         val deviceId = InputDevice.getDeviceIds()
             .firstOrNull { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) == true }
             ?: 0
-        val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MotionEvent.obtain(
-                downTime,
-                now,
-                action,
-                values.size,
-                properties,
-                coordinates,
-                0,
-                0,
-                1f,
-                1f,
-                deviceId,
-                0,
-                InputDevice.SOURCE_TOUCHSCREEN,
-                0,
-                0
-            )
-        } else {
-            MotionEvent.obtain(
-                downTime,
-                now,
-                action,
-                values.size,
-                properties,
-                coordinates,
-                0,
-                0,
-                1f,
-                1f,
-                deviceId,
-                0,
-                InputDevice.SOURCE_TOUCHSCREEN,
-                0
-            )
-        }
+        val event = MotionEvent.obtain(
+            downTime,
+            now,
+            action,
+            values.size,
+            properties,
+            coordinates,
+            0,
+            0,
+            1f,
+            1f,
+            deviceId,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0
+        )
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MotionEvent::class.java
+                    .getMethod("setDisplayId", Int::class.javaPrimitiveType)
+                    .invoke(event, 0)
+            }
             val accepted = method.invoke(manager, event, 2) as? Boolean ?: false
             if (!accepted) throw RemoteException("Android rejected the injected touch event")
         } catch (e: InvocationTargetException) {
