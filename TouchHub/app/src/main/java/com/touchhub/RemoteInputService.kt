@@ -1,6 +1,7 @@
 package com.touchhub
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.os.RemoteException
 import android.hardware.input.InputManager
@@ -159,22 +160,45 @@ class RemoteInputService : IRemoteInputService.Stub {
         }
 
         val now = SystemClock.uptimeMillis()
-        val event = MotionEvent.obtain(
-            downTime,
-            now,
-            action,
-            values.size,
-            properties,
-            coordinates,
-            0,
-            0,
-            1f,
-            1f,
-            -1,
-            0,
-            InputDevice.SOURCE_TOUCHSCREEN,
-            0
-        )
+        val deviceId = InputDevice.getDeviceIds()
+            .firstOrNull { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) == true }
+            ?: 0
+        val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MotionEvent.obtain(
+                downTime,
+                now,
+                action,
+                values.size,
+                properties,
+                coordinates,
+                0,
+                0,
+                1f,
+                1f,
+                deviceId,
+                0,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                0,
+                0
+            )
+        } else {
+            MotionEvent.obtain(
+                downTime,
+                now,
+                action,
+                values.size,
+                properties,
+                coordinates,
+                0,
+                0,
+                1f,
+                1f,
+                deviceId,
+                0,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                0
+            )
+        }
         try {
             val accepted = method.invoke(manager, event, 2) as? Boolean ?: false
             if (!accepted) throw RemoteException("Android rejected the injected touch event")
