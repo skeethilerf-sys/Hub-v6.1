@@ -38,7 +38,7 @@ class RemoteInputService : IRemoteInputService.Stub() {
         if (pointers.containsKey(key)) {
             pointers[key]!!.x = x
             pointers[key]!!.y = y
-            inject(ACTION_MOVE)
+            inject(MotionEvent.ACTION_MOVE)
             return
         }
         pointers[key] = Pointer(nextPointerId++, x, y)

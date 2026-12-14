@@ -7,6 +7,11 @@ android {
     namespace = "com.touchhub"
     compileSdk = 34
 
+    buildFeatures {
+        aidl = true
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.touchhub"
         minSdk = 26
