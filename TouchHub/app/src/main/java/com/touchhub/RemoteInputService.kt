@@ -1,38 +1,74 @@
 package com.touchhub
 
+import android.content.Context
 import android.os.SystemClock
+import android.os.RemoteException
+import android.hardware.input.InputManager
+import android.view.InputDevice
+import android.view.InputEvent
 import android.view.MotionEvent
+import androidx.annotation.Keep
+import java.lang.reflect.InvocationTargetException
 import java.util.LinkedHashMap
 
-class RemoteInputService : IRemoteInputService.Stub() {
+class RemoteInputService : IRemoteInputService.Stub {
     private data class Pointer(val id: Int, var x: Float, var y: Float)
 
     private val pointers = LinkedHashMap<Int, Pointer>()
-    private var nextPointerId = 0
     private var downTime = 0L
     private var inputManager: Any? = null
     private var injectMethod: java.lang.reflect.Method? = null
+    private var initializationError: Throwable? = null
 
-    init {
+    constructor() : super() {
+        initialize(null)
+    }
+
+    @Keep
+    constructor(context: Context) : super() {
+        initialize(context)
+    }
+
+    private fun initialize(context: Context?) {
         try {
-            val inputManagerClass = Class.forName("android.hardware.input.InputManager")
-            inputManager = inputManagerClass.getMethod("getInstance").invoke(null)
-            injectMethod = inputManagerClass.getMethod(
+            val globalClass = Class.forName("android.hardware.input.InputManagerGlobal")
+            inputManager = globalClass.getMethod("getInstance").invoke(null)
+                ?: throw IllegalStateException("InputManagerGlobal is unavailable")
+            injectMethod = globalClass.getMethod(
                 "injectInputEvent",
-                android.view.InputEvent::class.java,
+                InputEvent::class.java,
                 Int::class.javaPrimitiveType
             )
-        } catch (_: Exception) {
-            inputManager = null
+        } catch (globalError: Throwable) {
+            try {
+                val managerClass = Class.forName("android.hardware.input.InputManager")
+                inputManager = context?.getSystemService(InputManager::class.java)
+                    ?: managerClass.getMethod("getInstance").invoke(null)
+                    ?: throw IllegalStateException("InputManager is unavailable")
+                injectMethod = managerClass.getMethod(
+                    "injectInputEvent",
+                    InputEvent::class.java,
+                    Int::class.javaPrimitiveType
+                )
+            } catch (managerError: Throwable) {
+                initializationError = managerError
+                managerError.addSuppressed(globalError)
+            }
         }
     }
 
+    @Synchronized
+    override fun isReady(): Boolean = inputManager != null && injectMethod != null
+
+    @Synchronized
     override fun tap(x: Float, y: Float) {
         val key = -1
         press(key, x, y)
+        SystemClock.sleep(40)
         release(key)
     }
 
+    @Synchronized
     override fun press(key: Int, x: Float, y: Float) {
         if (pointers.isEmpty()) downTime = SystemClock.uptimeMillis()
         if (pointers.containsKey(key)) {
@@ -41,13 +77,17 @@ class RemoteInputService : IRemoteInputService.Stub() {
             inject(MotionEvent.ACTION_MOVE)
             return
         }
-        pointers[key] = Pointer(nextPointerId++, x, y)
+        val usedIds = pointers.values.mapTo(HashSet()) { it.id }
+        val pointerId = (0..31).firstOrNull { it !in usedIds }
+            ?: throw RemoteException("Maximum simultaneous pointer count reached")
+        pointers[key] = Pointer(pointerId, x, y)
         inject(if (pointers.size == 1) MotionEvent.ACTION_DOWN else {
             MotionEvent.ACTION_POINTER_DOWN or
                 (pointerIndex(key) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
         })
     }
 
+    @Synchronized
     override fun move(key: Int, x: Float, y: Float) {
         val pointer = pointers[key] ?: return
         pointer.x = x
@@ -55,6 +95,7 @@ class RemoteInputService : IRemoteInputService.Stub() {
         inject(MotionEvent.ACTION_MOVE)
     }
 
+    @Synchronized
     override fun release(key: Int) {
         val pointer = pointers[key] ?: return
         val index = pointerIndex(key)
@@ -69,6 +110,7 @@ class RemoteInputService : IRemoteInputService.Stub() {
         pointers.remove(key)
     }
 
+    @Synchronized
     override fun releaseAll() {
         if (pointers.isEmpty()) return
         val keys = pointers.keys.toList()
@@ -87,6 +129,7 @@ class RemoteInputService : IRemoteInputService.Stub() {
         pointers.clear()
     }
 
+    @Synchronized
     override fun destroy() {
         releaseAll()
     }
@@ -95,8 +138,8 @@ class RemoteInputService : IRemoteInputService.Stub() {
         pointers.keys.indexOf(key)
 
     private fun inject(action: Int) {
-        val manager = inputManager ?: return
-        val method = injectMethod ?: return
+        val manager = inputManager ?: throw unavailable()
+        val method = injectMethod ?: throw unavailable()
         if (pointers.isEmpty() && action == MotionEvent.ACTION_UP) {
             return
         }
@@ -129,16 +172,34 @@ class RemoteInputService : IRemoteInputService.Stub() {
             0,
             1f,
             1f,
+            -1,
             0,
-            0,
-            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
             0
         )
         try {
-            method.invoke(manager, event, 2)
-        } catch (_: Exception) {
+            val accepted = method.invoke(manager, event, 2) as? Boolean ?: false
+            if (!accepted) throw RemoteException("Android rejected the injected touch event")
+        } catch (e: InvocationTargetException) {
+            throw RemoteException("Touch injection failed: ${e.targetException.message}").apply {
+                initCause(e.targetException)
+            }
+        } catch (e: RemoteException) {
+            throw e
+        } catch (e: Exception) {
+            throw RemoteException("Touch injection failed: ${e.message}").apply { initCause(e) }
         } finally {
             event.recycle()
+        }
+    }
+
+    private fun unavailable(): RemoteException {
+        val cause = initializationError
+        return RemoteException(
+            "Shizuku input injection is unavailable" +
+                (cause?.message?.let { ": $it" } ?: "")
+        ).apply {
+            if (cause != null) initCause(cause)
         }
     }
 }

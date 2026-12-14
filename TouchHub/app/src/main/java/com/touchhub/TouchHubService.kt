@@ -10,8 +10,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
 import android.os.IBinder
+import android.os.Looper
+import android.util.Log
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -41,6 +42,7 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     private val ui = Handler(Looper.getMainLooper())
     private var remoteInput: IRemoteInputService? = null
     private var userServiceBound = false
+    private val shizukuPointers = mutableSetOf<Int>()
 
     private var cfg: HubConfig? = null
     private var pendingCfg: HubConfig? = null
@@ -93,15 +95,45 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
 
     private val shizukuConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (binder == null) return
-            remoteInput = IRemoteInputService.Stub.asInterface(binder)
+            if (binder == null || !binder.pingBinder()) {
+                remoteInput = null
+                userServiceBound = false
+                Toast.makeText(this@TouchHubService, "Shizuku no entregó un servicio válido", Toast.LENGTH_LONG).show()
+                return
+            }
+            val input = IRemoteInputService.Stub.asInterface(binder)
             userServiceBound = true
+            try {
+                if (!input.isReady()) {
+                    remoteInput = null
+                    Toast.makeText(
+                        this@TouchHubService,
+                        "Shizuku conectado, pero Android no permite inyectar toques",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return
+                }
+                remoteInput = input
+            } catch (e: android.os.RemoteException) {
+                Log.e("TouchHub", "No se pudo inicializar la entrada Shizuku", e)
+                remoteInput = null
+                Toast.makeText(this@TouchHubService, "Falló la entrada Shizuku: ${e.message}", Toast.LENGTH_LONG).show()
+                return
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             remoteInput = null
             userServiceBound = false
+            shizukuPointers.clear()
         }
+    }
+
+    private val shizukuBinderReceived = Shizuku.OnBinderReceivedListener { setupShizukuInput() }
+    private val shizukuBinderDead = Shizuku.OnBinderDeadListener {
+        remoteInput = null
+        userServiceBound = false
+        shizukuPointers.clear()
     }
 
     private fun setupShizukuInput() {
@@ -113,7 +145,8 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
                 ComponentName(packageName, RemoteInputService::class.java.name)
             ).daemon(false).processNameSuffix("touchhub-input").debuggable(BuildConfig.DEBUG)
             Shizuku.bindUserService(args, shizukuConnection)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("TouchHub", "No se pudo enlazar el servicio de entrada Shizuku", e)
             remoteInput = null
         }
     }
@@ -121,6 +154,13 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
     fun refreshShizukuInput() {
         setupShizukuInput()
     }
+
+    fun isShizukuInputReady(): Boolean =
+        try {
+            remoteInput?.isReady() == true
+        } catch (_: android.os.RemoteException) {
+            false
+        }
 
     // ---------------------------------------------------------------- ciclo de vida
 
@@ -130,6 +170,8 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         engine = GestureEngine(this)
         engine.onLost = { if (touchesDown == 0) clearLatch() }
+        Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceived)
+        Shizuku.addBinderDeadListener(shizukuBinderDead)
         setupShizukuInput()
         density = resources.displayMetrics.density
         rebuild()
@@ -169,6 +211,8 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
 
     private fun shutdown() {
         ui.removeCallbacksAndMessages(null)
+        Shizuku.removeBinderReceivedListener(shizukuBinderReceived)
+        Shizuku.removeBinderDeadListener(shizukuBinderDead)
         if (::engine.isInitialized) engine.destroy()
         try {
             remoteInput?.destroy()
@@ -197,8 +241,9 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
         try {
             remoteInput?.releaseAll()
         } catch (_: android.os.RemoteException) {
-            remoteInput = null
+            disableShizukuInput()
         }
+        shizukuPointers.clear()
     }
 
     // ---------------------------------------------------------------- API pública
@@ -537,51 +582,67 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
 
     // ---------------------------------------------------------------- ControlListener (juego)
 
+    private fun disableShizukuInput(error: android.os.RemoteException) {
+        Log.e("TouchHub", "Entrada Shizuku desactivada; se usará accesibilidad", error)
+        try {
+            remoteInput?.releaseAll()
+        } catch (_: android.os.RemoteException) {
+        }
+        remoteInput = null
+        userServiceBound = false
+        shizukuPointers.clear()
+        Toast.makeText(this, "Falló Shizuku; usando accesibilidad", Toast.LENGTH_SHORT).show()
+    }
+
     private fun tapButton(c: Control) {
         try {
-            if (remoteInput != null) {
-                remoteInput?.tap(c.tx, c.ty)
+            val input = remoteInput
+            if (input != null) {
+                input.tap(c.tx, c.ty)
                 return
             }
-        } catch (_: android.os.RemoteException) {
-            remoteInput = null
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         engine.tap(c.id, c.tx, c.ty)
     }
 
     private fun pressButton(c: Control) {
         try {
-            if (remoteInput != null) {
-                remoteInput?.press(c.id, c.tx, c.ty)
+            val input = remoteInput
+            if (input != null) {
+                input.press(c.id, c.tx, c.ty)
                 return
             }
-        } catch (_: android.os.RemoteException) {
-            remoteInput = null
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         engine.press(c.id, c.tx, c.ty, false)
     }
 
     private fun releaseButton(c: Control) {
         try {
-            if (remoteInput != null) {
-                remoteInput?.release(c.id)
+            val input = remoteInput
+            if (input != null) {
+                input.release(c.id)
                 return
             }
-        } catch (_: android.os.RemoteException) {
-            remoteInput = null
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         engine.release(c.id)
     }
 
     private fun pressStick(c: Control, x: Float, y: Float, limited: Boolean) {
         try {
-            if (remoteInput != null) {
-                remoteInput?.press(c.id, c.tx, c.ty)
-                remoteInput?.move(c.id, x, y)
+            val input = remoteInput
+            if (input != null) {
+                if (shizukuPointers.add(c.id)) input.press(c.id, c.tx, c.ty)
+                input.move(c.id, x, y)
                 return
             }
-        } catch (_: android.os.RemoteException) {
-            remoteInput = null
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         if (!engine.isActive(c.id)) engine.press(c.id, c.tx, c.ty, limited)
         engine.move(c.id, x, y)
@@ -589,12 +650,14 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
 
     private fun releaseStick(c: Control) {
         try {
-            if (remoteInput != null) {
-                remoteInput?.release(c.id)
+            val input = remoteInput
+            if (input != null) {
+                input.release(c.id)
+                shizukuPointers.remove(c.id)
                 return
             }
-        } catch (_: android.os.RemoteException) {
-            remoteInput = null
+        } catch (e: android.os.RemoteException) {
+            disableShizukuInput(e)
         }
         engine.release(c.id)
     }
@@ -606,7 +669,9 @@ class TouchHubService : AccessibilityService(), ControlListener, EditPanel.Callb
             engine.drop(it.id)
             try {
                 remoteInput?.release(it.id)
-            } catch (_: android.os.RemoteException) {
+                shizukuPointers.remove(it.id)
+            } catch (e: android.os.RemoteException) {
+                disableShizukuInput(e)
             }
         }
     }

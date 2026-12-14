@@ -111,9 +111,9 @@ Aviso: algunos juegos online ignoran los toques simulados o prohíben herramient
 
     override fun onResume() {
         super.onResume()
+        TouchHubService.instance?.refreshShizukuInput()
         val on = TouchHubService.instance != null
-        val shizuku = Shizuku.getBinder() != null &&
-            Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val shizuku = TouchHubService.instance?.isShizukuInputReady() == true
         status.text = if (on) {
             "Servicio: ACTIVO\nEntrada: " + if (shizuku) "Shizuku" else "Accesibilidad"
         } else {
